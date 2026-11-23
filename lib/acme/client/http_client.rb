@@ -120,6 +120,8 @@ module Acme::Client::HTTPClient
     end
 
     def error_class
+      return Acme::Client::Error::InvalidResponse if json_content_type? && env.body.is_a?(String)
+
       Acme::Client::Error::ACME_ERRORS.fetch(error_name, Acme::Client::Error)
     end
 
@@ -135,13 +137,23 @@ module Acme::Client::HTTPClient
     end
 
     def decode_body
-      content_type = env.response_headers['Content-Type'].to_s
-
-      if content_type.start_with?('application/json', 'application/problem+json')
-        JSON.parse(env.body) unless env.body.nil? || env.body.empty?
+      if json_content_type?
+        parse_json_body
       else
         env.body
       end
+    end
+
+    def json_content_type?
+      env.response_headers['Content-Type'].to_s.start_with?('application/json', 'application/problem+json')
+    end
+
+    def parse_json_body
+      JSON.parse(env.body) unless env.body.nil? || env.body.empty?
+    rescue JSON::ParserError => exception
+      return env.body unless env.success?
+
+      raise Acme::Client::Error::InvalidResponse, "Invalid JSON in response from #{env.url}: #{exception.message}"
     end
 
     def decode_link_headers
