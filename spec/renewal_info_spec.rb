@@ -85,6 +85,34 @@ describe 'Acme::Client renewal_info' do
     end
   end
 
+  context 'suggested_renewal_time with an invalid window' do
+    def renewal_info_with(start_time, end_time)
+      Acme::Client::Resources::RenewalInfo.new(
+        nil,
+        ari_id: 'aki.serial',
+        suggested_window: { 'start' => start_time, 'end' => end_time },
+      )
+    end
+
+    it 'returns nil when the window ends before it starts' do
+      renewal_info = renewal_info_with('2030-01-02T00:00:00Z', '2030-01-01T00:00:00Z')
+
+      expect(renewal_info.suggested_renewal_time).to be_nil
+    end
+
+    it 'returns nil when a window date is not RFC 3339' do
+      expect(renewal_info_with('tomorrow', '2030-01-01T00:00:00Z').suggested_renewal_time).to be_nil
+      expect(renewal_info_with('2030-01-01T00:00:00Z', 'later').suggested_renewal_time).to be_nil
+      expect(renewal_info_with(1_893_456_000, '2030-01-01T00:00:00Z').suggested_renewal_time).to be_nil
+    end
+
+    it 'returns the start of a window with no duration' do
+      renewal_info = renewal_info_with('2030-01-01T00:00:00Z', '2030-01-01T00:00:00Z')
+
+      expect(renewal_info.suggested_renewal_time).to eq(Time.utc(2030, 1, 1))
+    end
+  end
+
   context 'replaces field in new order' do
     let(:certificate_pem) { File.read('spec/fixtures/certificate_chain.pem') }
     let(:ari_id) { Acme::Client::Util.ari_certificate_identifier(certificate_pem) }

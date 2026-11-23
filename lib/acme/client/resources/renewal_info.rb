@@ -23,9 +23,14 @@ class Acme::Client::Resources::RenewalInfo
   def suggested_renewal_time
     return nil unless suggested_window_start && suggested_window_end
 
-    start_time = DateTime.rfc3339(suggested_window_start).to_time
-    end_time = DateTime.rfc3339(suggested_window_end).to_time
+    begin
+      start_time = DateTime.rfc3339(suggested_window_start).to_time
+      end_time = DateTime.rfc3339(suggested_window_end).to_time
+    rescue Date::Error, TypeError
+      return nil
+    end
     window_duration = end_time - start_time
+    return nil if window_duration.negative?
 
     random_offset = rand(0.0..window_duration)
     selected_time = start_time + random_offset
