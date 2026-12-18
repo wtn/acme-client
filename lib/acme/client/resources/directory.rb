@@ -59,7 +59,8 @@ class Acme::Client::Resources::Directory
 
   def assign_attributes(directory:)
     @directory = {}
-    @directory[:meta] = directory.delete('meta')
+    raw_meta = directory.delete('meta')
+    @directory[:meta] = raw_meta.is_a?(Hash) ? raw_meta : {}
     DIRECTORY_RESOURCES.each do |key, entry|
       @directory[key] = URI(directory[entry]) if directory[entry]
     end
