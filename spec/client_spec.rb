@@ -461,5 +461,54 @@ describe Acme::Client do
 
       expect(connection.get('/empty').body).to be_nil
     end
+
+    it 'raises InvalidResponse for malformed JSON in a successful response' do
+      stub_json('/malformed', '{not json')
+
+      expect {
+        connection.get('/malformed')
+      }.to raise_error(Acme::Client::Error::InvalidResponse, %r{https://ca.example/malformed})
+    end
+
+    it 'raises InvalidResponse with the raw body for malformed JSON in an error response' do
+      stub_request(:get, 'https://ca.example/unavailable').to_return(
+        status: 503,
+        headers: { 'Content-Type' => 'application/problem+json' },
+        body: '<html>Service Unavailable</html>'
+      )
+
+      expect {
+        connection.get('/unavailable')
+      }.to raise_error(Acme::Client::Error::InvalidResponse, 'Error message: <html>Service Unavailable</html>')
+    end
+
+    it 'raises InvalidDirectory for a directory with malformed JSON' do
+      stub_json('/directory', '{not json')
+      client = Acme::Client.new(private_key: private_key, directory: 'https://ca.example/directory')
+
+      expect { client.directory }.to raise_error(Acme::Client::Error::InvalidDirectory, /did not return a valid directory/)
+    end
+
+    it 'raises InvalidDirectory for an error response with malformed JSON from the directory' do
+      stub_request(:get, 'https://ca.example/directory').to_return(
+        status: 503,
+        headers: { 'Content-Type' => 'application/json' },
+        body: '{not json'
+      )
+      client = Acme::Client.new(private_key: private_key, directory: 'https://ca.example/directory')
+
+      expect { client.directory }.to raise_error(Acme::Client::Error::InvalidDirectory, /did not return a valid directory/)
+    end
+
+    it 'keeps the ACME error for a problem document from the directory' do
+      stub_request(:get, 'https://ca.example/directory').to_return(
+        status: 503,
+        headers: { 'Content-Type' => 'application/problem+json' },
+        body: { type: 'urn:ietf:params:acme:error:serverInternal', detail: 'down' }.to_json
+      )
+      client = Acme::Client.new(private_key: private_key, directory: 'https://ca.example/directory')
+
+      expect { client.directory }.to raise_error(Acme::Client::Error::ServerInternal, 'down')
+    end
   end
 end

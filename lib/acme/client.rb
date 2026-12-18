@@ -284,7 +284,7 @@ class Acme::Client
   def fetch_directory
     response = get(@directory_url)
     response.body
-  rescue JSON::ParserError => exception
+  rescue Acme::Client::Error::InvalidResponse => exception
     raise Acme::Client::Error::InvalidDirectory,
       "Invalid directory url\n#{@directory_url} did not return a valid directory\n#{exception.inspect}"
   end
