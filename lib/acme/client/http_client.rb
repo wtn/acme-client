@@ -152,7 +152,7 @@ module Acme::Client::HTTPClient
 
     def store_nonce
       nonce = env.response_headers['replay-nonce']
-      nonces << nonce if nonce
+      nonces << nonce if nonce && !nonce.strip.empty?
     end
 
     def pop_nonce

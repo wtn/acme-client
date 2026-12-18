@@ -241,9 +241,23 @@ class Acme::Client
   end
 
   def get_nonce
-    http_client = Acme::Client::HTTPClient.new_connection(url: endpoint_for(:new_nonce), options: @connection_options)
+    url = endpoint_for(:new_nonce)
+    http_client = Acme::Client::HTTPClient.new_connection(url: url, options: @connection_options)
     response = http_client.head(nil, nil)
-    nonces << response.headers['replay-nonce']
+
+    unless response.success?
+      raise Acme::Client::Error.new(
+        "Failed to fetch nonce from #{url}: HTTP #{response.status}",
+        retry_after: response.headers['retry-after'],
+      )
+    end
+
+    nonce = response.headers['replay-nonce']
+    if nonce.nil? || nonce.strip.empty?
+      raise Acme::Client::Error, "Missing Replay-Nonce header in response from #{url}"
+    end
+
+    nonces << nonce
     true
   end
 
