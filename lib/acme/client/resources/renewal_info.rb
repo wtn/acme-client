@@ -13,19 +13,28 @@ class Acme::Client::Resources::RenewalInfo
   end
 
   def suggested_window_start
-    suggested_window&.fetch('start', nil)
+    return nil unless suggested_window.is_a?(Hash)
+
+    suggested_window.fetch('start', nil)
   end
 
   def suggested_window_end
-    suggested_window&.fetch('end', nil)
+    return nil unless suggested_window.is_a?(Hash)
+
+    suggested_window.fetch('end', nil)
   end
 
   def suggested_renewal_time
     return nil unless suggested_window_start && suggested_window_end
 
-    start_time = DateTime.rfc3339(suggested_window_start).to_time
-    end_time = DateTime.rfc3339(suggested_window_end).to_time
+    begin
+      start_time = DateTime.rfc3339(suggested_window_start).to_time
+      end_time = DateTime.rfc3339(suggested_window_end).to_time
+    rescue ArgumentError, TypeError
+      return nil
+    end
     window_duration = end_time - start_time
+    return nil unless window_duration.positive?
 
     random_offset = rand(0.0..window_duration)
     selected_time = start_time + random_offset

@@ -85,6 +85,51 @@ describe 'Acme::Client renewal_info' do
     end
   end
 
+  context 'suggested_renewal_time with an invalid window' do
+    def renewal_info_with(start_time, end_time)
+      renewal_info_for({ 'start' => start_time, 'end' => end_time })
+    end
+
+    def renewal_info_for(suggested_window)
+      Acme::Client::Resources::RenewalInfo.new(
+        nil,
+        ari_id: 'aki.serial',
+        suggested_window: suggested_window,
+      )
+    end
+
+    it 'returns nil when the window ends before it starts' do
+      renewal_info = renewal_info_with('2020-01-02T00:00:00Z', '2020-01-01T00:00:00Z')
+
+      expect(renewal_info.suggested_renewal_time).to be_nil
+    end
+
+    it 'returns nil when a window date is not RFC 3339 or exceeds the parser length limit' do
+      expect(renewal_info_with('tomorrow', '2020-01-01T00:00:00Z').suggested_renewal_time).to be_nil
+      expect(renewal_info_with('2020-01-01T00:00:00Z', 'later').suggested_renewal_time).to be_nil
+      expect(renewal_info_with(1_893_456_000, '2020-01-01T00:00:00Z').suggested_renewal_time).to be_nil
+      expect(renewal_info_with('2' * 200, '2020-01-01T00:00:00Z').suggested_renewal_time).to be_nil
+    end
+
+    it 'returns nil when the window has equal endpoints' do
+      same_offset = renewal_info_with('2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z')
+      different_offset = renewal_info_with('2020-01-01T00:00:00Z', '2020-01-01T02:00:00+02:00')
+
+      expect(same_offset.suggested_renewal_time).to be_nil
+      expect(different_offset.suggested_renewal_time).to be_nil
+    end
+
+    it 'returns nil when suggested_window is not a hash' do
+      [[], '2020-01-01T00:00:00Z'].each do |invalid_window|
+        renewal_info = renewal_info_for(invalid_window)
+
+        expect(renewal_info.suggested_window_start).to be_nil
+        expect(renewal_info.suggested_window_end).to be_nil
+        expect(renewal_info.suggested_renewal_time).to be_nil
+      end
+    end
+  end
+
   context 'replaces field in new order' do
     let(:certificate_pem) { File.read('spec/fixtures/certificate_chain.pem') }
     let(:ari_id) { Acme::Client::Util.ari_certificate_identifier(certificate_pem) }
