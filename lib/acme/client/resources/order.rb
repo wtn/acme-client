@@ -35,7 +35,7 @@ class Acme::Client::Resources::Order
   end
 
   def renew(replaces: nil, **arguments)
-    replaces ||= renewal_info.ari_id
+    replaces ||= Acme::Client::Util.ari_certificate_identifier(certificate)
 
     @client.new_order(replaces: replaces, **to_h.slice(:identifiers, :profile).merge(arguments))
   end
