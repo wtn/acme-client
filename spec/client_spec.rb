@@ -44,6 +44,67 @@ describe Acme::Client do
         unregistered_client.get_nonce
       }.to raise_error(Acme::Client::Error::Timeout)
     end
+
+    context 'when newNonce returns an unusable response' do
+      let(:nonce_client) { Acme::Client.new(private_key: private_key, directory: 'https://ca.example/directory') }
+
+      before do
+        stub_request(:get, 'https://ca.example/directory').to_return(
+          status: 200,
+          headers: { 'Content-Type' => 'application/json' },
+          body: {
+            newNonce: 'https://ca.example/acme/new-nonce',
+            newAccount: 'https://ca.example/acme/new-account',
+          }.to_json,
+        )
+      end
+
+      it 'raises Acme::Client::Error on a 503 HEAD without modifying nonces or sending a POST' do
+        stub_request(:head, 'https://ca.example/acme/new-nonce').to_return(
+          status: 503,
+          headers: { 'Retry-After' => '30' },
+          body: '',
+        )
+        post_stub = stub_request(:post, 'https://ca.example/acme/new-account')
+
+        expect {
+          nonce_client.new_account(contact: 'mailto:info@example.com', terms_of_service_agreed: true)
+        }.to raise_error(Acme::Client::Error, /HTTP 503/) { |error|
+          expect(error.retry_after).to eq(30)
+        }
+        expect(nonce_client.nonces).to be_empty
+        expect(post_stub).not_to have_been_requested
+      end
+
+      it 'raises Acme::Client::Error on a 204 HEAD missing Replay-Nonce without modifying nonces or sending a POST' do
+        stub_request(:head, 'https://ca.example/acme/new-nonce').to_return(
+          status: 204,
+          headers: {},
+          body: '',
+        )
+        post_stub = stub_request(:post, 'https://ca.example/acme/new-account')
+
+        expect {
+          nonce_client.new_account(contact: 'mailto:info@example.com', terms_of_service_agreed: true)
+        }.to raise_error(Acme::Client::Error, /Replay-Nonce/)
+        expect(nonce_client.nonces).to be_empty
+        expect(post_stub).not_to have_been_requested
+      end
+
+      it 'raises Acme::Client::Error on a 204 HEAD with an empty Replay-Nonce and leaves existing nonces intact' do
+        nonce_client.nonces << 'existing-nonce'
+        stub_request(:head, 'https://ca.example/acme/new-nonce').to_return(
+          status: 204,
+          headers: { 'Replay-Nonce' => '' },
+          body: '',
+        )
+
+        expect {
+          nonce_client.get_nonce
+        }.to raise_error(Acme::Client::Error, /Replay-Nonce/)
+        expect(nonce_client.nonces).to eq(['existing-nonce'])
+      end
+    end
   end
 
   context 'meta', vcr: { cassette_name: 'client_meta' } do
