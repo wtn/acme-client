@@ -39,6 +39,114 @@ describe Acme::Client::Resources::Order do
     it 'call client open with a replaces ARI identifier', vcr: { cassette_name: 'new_order_with_replaces' } do
       expect(order.replaces).to eq(ari_id)
     end
+
+    context '#renew' do
+      let(:stub_client) { instance_double(Acme::Client) }
+      let(:existing_order) do
+        Acme::Client::Resources::Order.new(
+          stub_client,
+          url: 'https://ca.example/acme/order/1',
+          status: 'valid',
+          expires: '2030-01-01T00:00:00Z',
+          finalize_url: 'https://ca.example/acme/finalize/1',
+          authorization_urls: [],
+          identifiers: [{ 'type' => 'dns', 'value' => 'example.com' }],
+          certificate_url: 'https://ca.example/acme/cert/1',
+          profile: 'classic',
+        )
+      end
+
+      it 'derives replaces locally from the certificate without fetching renewal_info' do
+        renewed_order = instance_double(Acme::Client::Resources::Order)
+
+        expect(stub_client).to receive(:certificate).with(url: 'https://ca.example/acme/cert/1', force_chain: nil).and_return(certificate_pem)
+        expect(stub_client).not_to receive(:renewal_info)
+        expect(stub_client).to receive(:new_order).with(
+          replaces: ari_id,
+          identifiers: [{ 'type' => 'dns', 'value' => 'example.com' }],
+          profile: 'classic',
+        ).and_return(renewed_order)
+
+        expect(existing_order.renew).to eq(renewed_order)
+      end
+
+      it 'submits an explicit replaces identifier without downloading the certificate or fetching renewal_info' do
+        renewed_order = instance_double(Acme::Client::Resources::Order)
+
+        expect(stub_client).not_to receive(:certificate)
+        expect(stub_client).not_to receive(:renewal_info)
+        expect(stub_client).to receive(:new_order).with(
+          replaces: 'explicit.ari_id',
+          identifiers: [{ 'type' => 'dns', 'value' => 'example.com' }],
+          profile: 'shortlived',
+        ).and_return(renewed_order)
+
+        expect(existing_order.renew(replaces: 'explicit.ari_id', profile: 'shortlived')).to eq(renewed_order)
+      end
+
+      it 'succeeds over HTTP when the ARI endpoint returns 503' do
+        http_client = Acme::Client.new(
+          private_key: private_key,
+          directory: 'https://ca.example/directory',
+          kid: 'https://ca.example/acme/acct/1',
+        )
+        stub_request(:get, 'https://ca.example/directory').to_return(
+          status: 200,
+          headers: { 'Content-Type' => 'application/json' },
+          body: {
+            newNonce: 'https://ca.example/acme/new-nonce',
+            newOrder: 'https://ca.example/acme/new-order',
+            renewalInfo: 'https://ca.example/acme/renewal-info',
+          }.to_json,
+        )
+        stub_request(:head, 'https://ca.example/acme/new-nonce').to_return(
+          status: 204,
+          headers: { 'Replay-Nonce' => 'nonce-1' },
+          body: '',
+        )
+        stub_request(:post, 'https://ca.example/acme/cert/1').to_return(
+          status: 200,
+          headers: { 'Content-Type' => 'application/pem-certificate-chain', 'Replay-Nonce' => 'nonce-2' },
+          body: certificate_pem,
+        )
+        ari_stub = stub_request(:get, %r{https://ca\.example/acme/renewal-info/}).to_return(
+          status: 503,
+          body: 'Service Unavailable',
+        )
+        stub_request(:post, 'https://ca.example/acme/new-order').to_return(
+          status: 201,
+          headers: {
+            'Content-Type' => 'application/json',
+            'Location' => 'https://ca.example/acme/order/2',
+            'Replay-Nonce' => 'nonce-3',
+          },
+          body: {
+            status: 'pending',
+            expires: '2030-01-01T00:00:00Z',
+            identifiers: [{ type: 'dns', value: 'example.com' }],
+            authorizations: [],
+            finalize: 'https://ca.example/acme/finalize/2',
+            replaces: ari_id,
+          }.to_json,
+        )
+
+        http_order = Acme::Client::Resources::Order.new(
+          http_client,
+          url: 'https://ca.example/acme/order/1',
+          status: 'valid',
+          expires: '2030-01-01T00:00:00Z',
+          finalize_url: 'https://ca.example/acme/finalize/1',
+          authorization_urls: [],
+          identifiers: [{ 'type' => 'dns', 'value' => 'example.com' }],
+          certificate_url: 'https://ca.example/acme/cert/1',
+        )
+
+        renewed = http_order.renew
+
+        expect(renewed.replaces).to eq(ari_id)
+        expect(ari_stub).not_to have_been_requested
+      end
+    end
   end
 
   context 'status' do

@@ -261,7 +261,36 @@ client.revoke(certificate: certificate)
 
 ### Certificate renewal
 
-There is no renewal process, just create a new order.
+When the CA supports ACME Renewal Information (RFC 9773), query the suggested renewal window and schedule the renewal order for the returned time. Pass the certificate's ARI identifier in `replaces:` when opening the replacement order.
+
+```ruby
+ari_id = Acme::Client::Util.ari_certificate_identifier(certificate_pem)
+ari_supported = true
+
+renew_at = begin
+  info = client.renewal_info(ari_id: ari_id)
+  # Re-check ARI after info.retry_after_time if renewal is still in the future.
+  info.suggested_renewal_time
+rescue Acme::Client::Error::UnsupportedOperation
+  ari_supported = false
+  nil
+rescue Acme::Client::Error
+  nil
+end
+
+# Fall back to a local schedule when ARI is unsupported or unavailable.
+renew_at ||= OpenSSL::X509::Certificate.new(certificate_pem).not_after - (30 * 24 * 60 * 60)
+
+if Time.now >= renew_at
+  new_order = if ari_supported
+    order.renew(replaces: ari_id)
+  else
+    client.new_order(identifiers: order.identifiers, profile: order.profile)
+  end
+end
+```
+
+When `replaces:` is omitted from `order.renew`, `Order#renew` downloads the order's certificate and computes the ARI identifier locally. On a CA without ARI support, create a new order with `client.new_order` without `replaces:`.
 
 
 ### Account Key Roll-over
