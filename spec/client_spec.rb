@@ -153,6 +153,123 @@ describe Acme::Client do
 
         expect(client.account.status).to eq('valid')
       end
+
+      context 'with stubbed key change responses' do
+        let(:old_key) { OpenSSL::PKey::RSA.new(2048) }
+        let(:new_key) { OpenSSL::PKey::RSA.new(2048) }
+        let(:account_url) { 'https://ca.example/acme/acct/1' }
+        let(:rollover_client) do
+          Acme::Client.new(
+            private_key: old_key,
+            directory: 'https://ca.example/directory',
+            kid: account_url,
+          )
+        end
+
+        before do
+          stub_request(:get, 'https://ca.example/directory').to_return(
+            status: 200,
+            headers: { 'Content-Type' => 'application/json' },
+            body: {
+              newNonce: 'https://ca.example/acme/new-nonce',
+              newAccount: 'https://ca.example/acme/new-account',
+              keyChange: 'https://ca.example/acme/key-change',
+            }.to_json,
+          )
+          stub_request(:head, 'https://ca.example/acme/new-nonce').to_return(
+            status: 204,
+            headers: { 'Replay-Nonce' => 'nonce-1' },
+            body: '',
+          )
+        end
+
+        def jws_signed_by?(request_body, rsa_key)
+          jws = JSON.parse(request_body)
+          signing_input = "#{jws['protected']}.#{jws['payload']}"
+          signature = Base64.urlsafe_decode64(jws['signature'])
+          rsa_key.public_key.verify(OpenSSL::Digest::SHA256.new, signature, signing_input)
+        end
+
+        it 'installs the new key and fetches the account when the 200 JSON body is empty' do
+          signed_bodies = []
+          stub_request(:post, 'https://ca.example/acme/key-change').to_return(
+            status: 200,
+            headers: { 'Content-Type' => 'application/json', 'Replay-Nonce' => 'nonce-2' },
+            body: '',
+          )
+          stub_request(:post, account_url).to_return do |request|
+            signed_bodies << request.body
+            {
+              status: 200,
+              headers: { 'Content-Type' => 'application/json', 'Replay-Nonce' => 'nonce-3' },
+              body: { status: 'valid', contact: ['mailto:info@example.com'] }.to_json,
+            }
+          end
+
+          account = rollover_client.account_key_change(new_private_key: new_key)
+
+          expect(account.status).to eq('valid')
+          expect(rollover_client.jwk.to_h).to eq(Acme::Client::JWK::RSA.new(new_key).to_h)
+          expect(signed_bodies.length).to eq(1)
+          expect(jws_signed_by?(signed_bodies.first, new_key)).to be(true)
+
+          rollover_client.account
+          expect(signed_bodies.length).to eq(2)
+          expect(jws_signed_by?(signed_bodies.last, new_key)).to be(true)
+        end
+
+        it 'installs the new key and fetches the account when the 200 plain text body is empty' do
+          signed_bodies = []
+          stub_request(:post, 'https://ca.example/acme/key-change').to_return(
+            status: 200,
+            headers: { 'Content-Type' => 'text/plain', 'Replay-Nonce' => 'nonce-2' },
+            body: '',
+          )
+          stub_request(:post, account_url).to_return do |request|
+            signed_bodies << request.body
+            {
+              status: 200,
+              headers: { 'Content-Type' => 'application/json', 'Replay-Nonce' => 'nonce-3' },
+              body: { status: 'valid', contact: ['mailto:info@example.com'] }.to_json,
+            }
+          end
+
+          account = rollover_client.account_key_change(new_private_key: new_key)
+
+          expect(account.status).to eq('valid')
+          expect(rollover_client.jwk.to_h).to eq(Acme::Client::JWK::RSA.new(new_key).to_h)
+          expect(jws_signed_by?(signed_bodies.first, new_key)).to be(true)
+        end
+
+        it 'keeps the old key when the rollover is rejected' do
+          signed_bodies = []
+          stub_request(:post, 'https://ca.example/acme/key-change').to_return(
+            status: 400,
+            headers: { 'Content-Type' => 'application/problem+json', 'Replay-Nonce' => 'nonce-2' },
+            body: {
+              type: 'urn:ietf:params:acme:error:malformed',
+              detail: 'Invalid key rollover',
+            }.to_json,
+          )
+          stub_request(:post, account_url).to_return do |request|
+            signed_bodies << request.body
+            {
+              status: 200,
+              headers: { 'Content-Type' => 'application/json', 'Replay-Nonce' => 'nonce-3' },
+              body: { status: 'valid', contact: ['mailto:info@example.com'] }.to_json,
+            }
+          end
+
+          expect {
+            rollover_client.account_key_change(new_private_key: new_key)
+          }.to raise_error(Acme::Client::Error::Malformed)
+
+          expect(rollover_client.jwk.to_h).to eq(Acme::Client::JWK::RSA.new(old_key).to_h)
+          rollover_client.account
+          expect(jws_signed_by?(signed_bodies.last, old_key)).to be(true)
+          expect(jws_signed_by?(signed_bodies.last, new_key)).to be(false)
+        end
+      end
     end
   end
 
