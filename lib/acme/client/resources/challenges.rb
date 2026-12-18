@@ -14,6 +14,11 @@ module Acme::Client::Resources::Challenges
   }
 
   def self.new(client, type:, **arguments)
-    CHALLENGE_TYPES.fetch(type, Unsupported).new(client, **arguments)
+    challenge_class = CHALLENGE_TYPES[type]
+    if challenge_class
+      challenge_class.new(client, **arguments)
+    else
+      Unsupported.new(client, type: type, **arguments)
+    end
   end
 end

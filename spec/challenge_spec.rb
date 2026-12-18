@@ -66,4 +66,37 @@ describe Acme::Client::Resources::Challenges do
       end
     end
   end
+
+  context 'unsupported challenge types' do
+    it 'preserves the wire challenge_type on Unsupported challenges' do
+      challenge = Acme::Client::Resources::Challenges.new(
+        nil,
+        type: 'tls-alpn-01',
+        status: 'pending',
+        url: 'https://ca.example/acme/chall/1',
+        token: 'token-1',
+      )
+
+      expect(challenge).to be_a(Acme::Client::Resources::Challenges::Unsupported)
+      expect(challenge.challenge_type).to eq('tls-alpn-01')
+      expect(challenge.to_h[:type]).to eq('tls-alpn-01')
+    end
+
+    it 'enumerates challenge_type across mixed supported and unsupported challenges' do
+      authz = Acme::Client::Resources::Authorization.new(
+        nil,
+        url: 'https://ca.example/acme/authz/1',
+        identifier: { 'type' => 'dns', 'value' => 'example.com' },
+        status: 'pending',
+        expires: '2030-01-01T00:00:00Z',
+        challenges: [
+          { 'type' => 'http-01', 'status' => 'pending', 'url' => 'https://ca.example/c/1', 'token' => 't1' },
+          { 'type' => 'tls-alpn-01', 'status' => 'pending', 'url' => 'https://ca.example/c/2', 'token' => 't2' },
+          { 'type' => 'dns-01', 'status' => 'pending', 'url' => 'https://ca.example/c/3', 'token' => 't3' },
+        ],
+      )
+
+      expect(authz.challenges.map(&:challenge_type)).to eq(%w[http-01 tls-alpn-01 dns-01])
+    end
+  end
 end
