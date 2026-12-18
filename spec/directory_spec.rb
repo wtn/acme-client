@@ -34,4 +34,26 @@ describe Acme::Client::Resources::Directory do
     it { expect(directory.external_account_required).to be nil }
     it { expect(directory.profiles).to be_a_kind_of(Hash) }
   end
+
+  context 'when meta is omitted from the directory' do
+    let(:minimal_directory) do
+      Acme::Client::Resources::Directory.new(
+        nil,
+        directory: {
+          'newNonce' => 'https://ca.example/acme/new-nonce',
+          'newAccount' => 'https://ca.example/acme/new-account',
+          'newOrder' => 'https://ca.example/acme/new-order',
+        },
+      )
+    end
+
+    it 'defaults meta to an empty hash and returns nil from metadata readers' do
+      expect(minimal_directory.meta).to eq({})
+      expect(minimal_directory.terms_of_service).to be_nil
+      expect(minimal_directory.website).to be_nil
+      expect(minimal_directory.caa_identities).to be_nil
+      expect(minimal_directory.external_account_required).to be_nil
+      expect(minimal_directory.profiles).to be_nil
+    end
+  end
 end
