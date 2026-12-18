@@ -61,6 +61,41 @@ describe Acme::Client::CertificateRequest do
     expect(request.names).to eq(%w(example.org www.example.org))
   end
 
+  it 'skips IP addresses when picking the common name' do
+    request = Acme::Client::CertificateRequest.new(names: %w(2001:db8::1 example.org), private_key: test_key)
+
+    expect(request.common_name).to eq('example.org')
+    expect(request.subject['CN']).to eq('example.org')
+    expect(request.names).to eq(%w(2001:db8::1 example.org))
+  end
+
+  it 'leaves the common name empty when the names are IP addresses' do
+    request = Acme::Client::CertificateRequest.new(names: %w(192.0.2.1 2001:db8::1), private_key: test_key)
+
+    expect(request.common_name).to be_nil
+    expect(request.subject).not_to have_key('CN')
+    expect(request.csr.subject.to_a).to be_empty
+    expect(request.names).to eq(%w(192.0.2.1 2001:db8::1))
+
+    extension = request.csr.attributes.find { |attribute|
+      asn1_dig(attribute).first.value == 'subjectAltName'
+    }
+    expect(extension).not_to be_nil
+
+    san_entries = OpenSSL::ASN1.decode(asn1_dig(extension).last.value).value
+    expect(san_entries.map(&:tag)).to eq([7, 7])
+    expect(san_entries.map(&:value)).to eq([
+      IPAddr.new('192.0.2.1').hton,
+      IPAddr.new('2001:db8::1').hton,
+    ])
+  end
+
+  it 'keeps an IP address given as the common name' do
+    request = Acme::Client::CertificateRequest.new(common_name: '192.0.2.1', private_key: test_key)
+
+    expect(request.subject['CN']).to eq('192.0.2.1')
+  end
+
   it 'expects a domain' do
     expect {
       Acme::Client::CertificateRequest.new(private_key: test_key)

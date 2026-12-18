@@ -32,7 +32,7 @@ class Acme::Client::CertificateRequest
     @common_name = common_name || @subject[SUBJECT_KEYS[:common_name]] || @subject[:common_name]
     @names = names.to_a.dup
     normalize_names
-    @subject[SUBJECT_KEYS[:common_name]] ||= @common_name
+    @subject[SUBJECT_KEYS[:common_name]] ||= @common_name if @common_name
     validate_subject
   end
 
@@ -57,7 +57,7 @@ class Acme::Client::CertificateRequest
       @names.unshift(@common_name) unless @names.include?(@common_name)
     else
       raise ArgumentError, 'No common name and no list of names given' if @names.empty?
-      @common_name = @names.first
+      @common_name = @names.find { |name| !valid_ip_address?(name) }
     end
   end
 
