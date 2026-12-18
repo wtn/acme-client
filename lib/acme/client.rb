@@ -283,6 +283,10 @@ class Acme::Client
 
   def fetch_directory
     response = get(@directory_url)
+    unless response.body.is_a?(Hash)
+      raise Acme::Client::Error::InvalidDirectory,
+        "Invalid directory url\n#{@directory_url} did not return a valid directory"
+    end
     response.body
   rescue JSON::ParserError => exception
     raise Acme::Client::Error::InvalidDirectory,
@@ -305,7 +309,7 @@ class Acme::Client
 
   def attributes_from_account_response(response)
     extract_attributes(
-      response.body,
+      response,
       :status,
       [:term_of_service, 'termsOfServiceAgreed'],
       :orders,
@@ -315,7 +319,7 @@ class Acme::Client
 
   def attributes_from_order_response(response)
     attributes = extract_attributes(
-      response.body,
+      response,
       :status,
       :expires,
       [:finalize_url, 'finalize'],
@@ -333,20 +337,20 @@ class Acme::Client
   end
 
   def attributes_from_authorization_response(response)
-    attributes = extract_attributes(response.body, :identifier, :status, :expires, :challenges, :wildcard)
+    attributes = extract_attributes(response, :identifier, :status, :expires, :challenges, :wildcard)
     attributes[:retry_after] = response.headers['retry-after'] if response.headers['retry-after']
     attributes
   end
 
   def attributes_from_challenge_response(response)
-    attributes = extract_attributes(response.body, :status, :url, :token, :type, :error, :validated)
+    attributes = extract_attributes(response, :status, :url, :token, :type, :error, :validated)
     attributes[:retry_after] = response.headers['retry-after'] if response.headers['retry-after']
     attributes
   end
 
   def attributes_from_renewal_info_response(response)
     attributes = extract_attributes(
-      response.body,
+      response,
       [:suggested_window, 'suggestedWindow'],
       [:explanation_url, 'explanationURL']
     )
@@ -354,7 +358,14 @@ class Acme::Client
     attributes
   end
 
-  def extract_attributes(input, *attributes)
+  def extract_attributes(response, *attributes)
+    input = response.body
+    unless input.is_a?(Hash)
+      url = response.env.url if response.respond_to?(:env) && response.env
+      raise Acme::Client::Error::InvalidResponse,
+        "Expected JSON object in response from #{url}, got #{input.class}"
+    end
+
     attributes
       .map {|fields| Array(fields) }
       .each_with_object({}) { |(key, field), hash|

@@ -461,5 +461,91 @@ describe Acme::Client do
 
       expect(connection.get('/empty').body).to be_nil
     end
+
+    context 'unexpected JSON response shapes' do
+      let(:shape_client) do
+        Acme::Client.new(
+          private_key: private_key,
+          directory: 'https://ca.example/directory',
+          kid: 'https://ca.example/acme/acct/1',
+        )
+      end
+
+      def stub_directory_endpoints
+        stub_request(:get, 'https://ca.example/directory').to_return(
+          status: 200,
+          headers: { 'Content-Type' => 'application/json' },
+          body: {
+            newNonce: 'https://ca.example/acme/new-nonce',
+            newAccount: 'https://ca.example/acme/new-account',
+            revokeCert: 'https://ca.example/acme/revoke-cert',
+            renewalInfo: 'https://ca.example/acme/renewal-info',
+          }.to_json,
+        )
+        stub_request(:head, 'https://ca.example/acme/new-nonce').to_return(
+          status: 204,
+          headers: { 'Replay-Nonce' => 'nonce-1' },
+          body: '',
+        )
+      end
+
+      it 'raises InvalidResponse with the request URL for null, array, or empty object responses' do
+        stub_directory_endpoints
+
+        ['null', '[]', ''].each do |body|
+          stub_json('/acme/renewal-info/a.b', body)
+
+          expect {
+            shape_client.renewal_info(ari_id: 'a.b')
+          }.to raise_error(Acme::Client::Error::InvalidResponse, %r{https://ca.example/acme/renewal-info/a\.b})
+        end
+      end
+
+      it 'raises InvalidDirectory when the directory returns null, array, or an empty body' do
+        ['null', '[]', ''].each do |body|
+          stub_json('/directory', body)
+          dir_client = Acme::Client.new(private_key: private_key, directory: 'https://ca.example/directory')
+
+          expect {
+            dir_client.directory
+          }.to raise_error(Acme::Client::Error::InvalidDirectory, /did not return a valid directory/)
+        end
+      end
+
+      it 'preserves the empty body fallback for new_account' do
+        stub_directory_endpoints
+        stub_request(:post, 'https://ca.example/acme/new-account').to_return(
+          status: 201,
+          headers: {
+            'Content-Type' => 'application/json',
+            'Location' => 'https://ca.example/acme/acct/1',
+            'Replay-Nonce' => 'nonce-2',
+          },
+          body: '',
+        )
+        stub_request(:post, 'https://ca.example/acme/acct/1').to_return(
+          status: 200,
+          headers: { 'Content-Type' => 'application/json', 'Replay-Nonce' => 'nonce-3' },
+          body: { status: 'valid', contact: ['mailto:info@example.com'] }.to_json,
+        )
+
+        new_client = Acme::Client.new(private_key: private_key, directory: 'https://ca.example/directory')
+        account = new_client.new_account(contact: 'mailto:info@example.com', terms_of_service_agreed: true)
+
+        expect(account.status).to eq('valid')
+      end
+
+      it 'preserves the empty body response for revoke' do
+        stub_directory_endpoints
+        stub_request(:post, 'https://ca.example/acme/revoke-cert').to_return(
+          status: 200,
+          headers: { 'Content-Type' => 'application/json', 'Replay-Nonce' => 'nonce-2' },
+          body: '',
+        )
+
+        cert_pem = File.read('spec/fixtures/certificate_chain.pem')
+        expect(shape_client.revoke(certificate: cert_pem)).to be(true)
+      end
+    end
   end
 end
