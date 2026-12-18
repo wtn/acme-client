@@ -54,5 +54,106 @@ describe Acme::Client::Resources::Authorization do
       expect { authorization.reload }.not_to raise_error
       expect(authorization.url).not_to be_nil
     end
+
+    context 'when challenge state changes on reload or deactivation' do
+      let(:authz_url) { 'https://ca.example/acme/authz/1' }
+      let(:stub_client) { instance_double(Acme::Client) }
+      let(:initial_challenges) do
+        [
+          {
+            'type' => 'http-01',
+            'status' => 'pending',
+            'url' => 'https://ca.example/acme/chall/http',
+            'token' => 'http-token',
+          },
+          {
+            'type' => 'dns-01',
+            'status' => 'pending',
+            'url' => 'https://ca.example/acme/chall/dns',
+            'token' => 'dns-token',
+          },
+          {
+            'type' => 'dns-account-01',
+            'status' => 'pending',
+            'url' => 'https://ca.example/acme/chall/dns-account',
+            'token' => 'dns-account-token',
+          },
+        ]
+      end
+      let(:authz) do
+        Acme::Client::Resources::Authorization.new(
+          stub_client,
+          url: authz_url,
+          identifier: { 'type' => 'dns', 'value' => 'example.com' },
+          status: 'pending',
+          expires: '2030-01-01T00:00:00Z',
+          challenges: initial_challenges,
+        )
+      end
+
+      it 'refreshes cached challenge shortcuts and preserves validated on reload' do
+        expect(authz.http.status).to eq('pending')
+        expect(authz.http.validated).to be_nil
+        expect(authz.dns.status).to eq('pending')
+        expect(authz.dns_account.status).to eq('pending')
+
+        reloaded = Acme::Client::Resources::Authorization.new(
+          stub_client,
+          url: authz_url,
+          identifier: { 'type' => 'dns', 'value' => 'example.com' },
+          status: 'valid',
+          expires: '2030-01-01T00:00:00Z',
+          challenges: [
+            {
+              'type' => 'http-01',
+              'status' => 'valid',
+              'url' => 'https://ca.example/acme/chall/http',
+              'token' => 'http-token',
+              'validated' => '2026-12-18T12:00:00Z',
+            },
+          ],
+        )
+        allow(stub_client).to receive(:authorization).with(url: authz_url).and_return(reloaded)
+
+        authz.reload
+
+        expect(authz.status).to eq('valid')
+        expect(authz.http.status).to eq('valid')
+        expect(authz.http.validated).to eq('2026-12-18T12:00:00Z')
+        expect(authz.challenges.first.validated).to eq('2026-12-18T12:00:00Z')
+        expect(authz.dns).to be_nil
+        expect(authz.dns_account).to be_nil
+      end
+
+      it 'refreshes cached challenge shortcuts on deactivate' do
+        expect(authz.http.status).to eq('pending')
+        expect(authz.dns.status).to eq('pending')
+        expect(authz.dns_account.status).to eq('pending')
+
+        deactivated = Acme::Client::Resources::Authorization.new(
+          stub_client,
+          url: authz_url,
+          identifier: { 'type' => 'dns', 'value' => 'example.com' },
+          status: 'deactivated',
+          expires: '2030-01-01T00:00:00Z',
+          challenges: [
+            {
+              'type' => 'dns-01',
+              'status' => 'invalid',
+              'url' => 'https://ca.example/acme/chall/dns',
+              'token' => 'dns-token',
+            },
+          ],
+        )
+        allow(stub_client).to receive(:deactivate_authorization).with(url: authz_url).and_return(deactivated)
+
+        authz.deactivate
+
+        expect(authz.status).to eq('deactivated')
+        expect(authz.http).to be_nil
+        expect(authz.dns.status).to eq('invalid')
+        expect(authz.dns_account).to be_nil
+      end
+    end
   end
 end

@@ -65,7 +65,8 @@ class Acme::Client::Resources::Authorization
       status: attributes.fetch('status'),
       url: attributes.fetch('url'),
       token: attributes.fetch('token', nil),
-      error: attributes['error']
+      error: attributes['error'],
+      validated: attributes['validated'],
     }
     Acme::Client::Resources::Challenges.new(@client, **arguments)
   end
@@ -80,5 +81,8 @@ class Acme::Client::Resources::Authorization
     @wildcard = wildcard
     @retry_after = retry_after
     @retry_after_time = Acme::Client::Util.parse_retry_after(retry_after)
+    @http01 = nil
+    @dns01 = nil
+    @dns_account_01 = nil
   end
 end
