@@ -117,9 +117,14 @@ class Acme::Client
     payload = JSON.parse(new_jwk.jws(header: inner_payload_header, payload: inner_payload))
 
     response = post(endpoint_for(:key_change), payload: payload, mode: :kid)
-    arguments = attributes_from_account_response(response)
     @jwk = new_jwk
-    Acme::Client::Resources::Account.new(self, url: kid, **arguments)
+
+    if response.body.is_a?(Hash) && !response.body.empty?
+      arguments = attributes_from_account_response(response)
+      Acme::Client::Resources::Account.new(self, url: kid, **arguments)
+    else
+      account
+    end
   end
 
   def account
