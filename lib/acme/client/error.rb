@@ -58,6 +58,7 @@ class Acme::Client::Error < StandardError
 
   class ClientError < Acme::Client::Error; end
   class InvalidDirectory < ClientError; end
+  class InvalidResponse < ClientError; end
   class UnsupportedOperation < ClientError; end
   class UnsupportedChallengeType < ClientError; end
   class NotFound < ClientError; end
