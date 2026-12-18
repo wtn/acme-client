@@ -1,3 +1,4 @@
+require 'strscan'
 require 'time'
 
 module Acme::Client::Util
@@ -23,16 +24,120 @@ module Acme::Client::Util
     Base64.urlsafe_encode64(data).sub(/[\s=]*\z/, '')
   end
 
-  LINK_MATCH = /<(.*?)>\s?;\s?rel="([\w-]+)"/
+  LINK_TOKEN = /[!#$%&'*+\-.^_`|~0-9A-Za-z]+/
+  LINK_QUOTED_STRING = /"(?:\\.|[^"\\])*"/
+  LINK_REGISTERED_REL = /\A[a-zA-Z0-9.\-]+\z/
 
   # See RFC 8288 - https://tools.ietf.org/html/rfc8288#section-3
   def decode_link_headers(link_header)
-    link_header.split(',').each_with_object({}) { |entry, hash|
-      _, link, name = *entry.match(LINK_MATCH)
-      hash[name] ||= []
-      hash[name].push(link)
-    }
+    result = {}
+    Array(link_header).each do |header|
+      parse_link_header_value(header.to_s, result)
+    end
+    result
   end
+
+  private
+
+  def parse_link_header_value(header, result)
+    scanner = StringScanner.new(header)
+
+    until scanner.eos?
+      scanner.skip(/[\s,]*/)
+      break if scanner.eos?
+
+      unless scanner.skip(/</)
+        skip_to_next_link_entry(scanner)
+        next
+      end
+
+      uri = scanner.scan(/[^>]*/)
+      break unless scanner.skip(/>/)
+
+      rel, malformed = parse_link_params(scanner)
+      next if malformed || uri.empty? || rel.nil?
+
+      rel.split(/\s+/).each do |relation|
+        next if relation.empty?
+
+        key = relation.match?(LINK_REGISTERED_REL) ? relation.downcase : relation
+        result[key] ||= []
+        result[key].push(uri)
+      end
+    end
+  end
+
+  def parse_link_params(scanner)
+    rel = nil
+
+    loop do
+      scanner.skip(/[ \t]*/)
+      if scanner.eos? || scanner.peek(1) == ','
+        scanner.skip(/,/)
+        return [rel, false]
+      end
+
+      unless scanner.skip(/;/)
+        skip_to_next_link_entry(scanner)
+        return [nil, true]
+      end
+
+      scanner.skip(/[ \t]*/)
+      next if scanner.peek(1) == ';'
+      if scanner.eos? || scanner.peek(1) == ','
+        scanner.skip(/,/)
+        return [rel, false]
+      end
+
+      param_name = scanner.scan(LINK_TOKEN)
+      unless param_name
+        skip_to_next_link_entry(scanner)
+        return [nil, true]
+      end
+
+      scanner.skip(/[ \t]*/)
+      param_value = nil
+
+      if scanner.skip(/=/)
+        scanner.skip(/[ \t]*/)
+        if scanner.peek(1) == '"'
+          quoted = scanner.scan(LINK_QUOTED_STRING)
+          unless quoted
+            scanner.terminate
+            return [nil, true]
+          end
+          param_value = quoted[1..-2].gsub(/\\(.)/, '\1')
+        else
+          param_value = scanner.scan(LINK_TOKEN)
+          unless param_value
+            skip_to_next_link_entry(scanner)
+            return [nil, true]
+          end
+        end
+      end
+
+      if param_name.downcase == 'rel' && rel.nil? && param_value
+        rel = param_value
+      end
+    end
+  end
+
+  def skip_to_next_link_entry(scanner)
+    until scanner.eos?
+      if scanner.skip(/,/)
+        break
+      elsif scanner.peek(1) == '"'
+        unless scanner.scan(LINK_QUOTED_STRING)
+          scanner.terminate
+          break
+        end
+      else
+        scanner.skip(/[^,"]+/)
+      end
+    end
+  end
+
+  public
 
   # Sets public key on CSR or cert.
   #
